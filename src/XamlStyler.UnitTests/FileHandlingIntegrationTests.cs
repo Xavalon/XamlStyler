@@ -490,6 +490,31 @@ namespace Xavalon.XamlStyler.UnitTests
             FileHandlingIntegrationTests.DoTest(stylerOptions);
         }
 
+        /// <summary>
+        /// .NET MAUI does not require an xmlns:x attribute. These documents are not in the TestFiles folder,
+        /// because other tests expect every file in it to be valid XML on its own.
+        /// </summary>
+        [TestCase("<Label Text=\"A\" x:Name=\"B\"/>", "<Label x:Name=\"B\" Text=\"A\" />")]
+        [TestCase("<Grid><Label Text=\"A\" x:Name=\"B\"/></Grid>", "<Grid>|    <Label x:Name=\"B\" Text=\"A\" />|</Grid>")]
+        [TestCase("<Grid><x:String x:Key=\"A\">B</x:String></Grid>", "<Grid>|    <x:String x:Key=\"A\">B</x:String>|</Grid>")]
+        [TestCase("<Grid x:Name=\"A\"><Grid xmlns:x=\"urn:x\" x:Name=\"B\"/></Grid>", "<Grid x:Name=\"A\">|    <Grid xmlns:x=\"urn:x\" x:Name=\"B\" />|</Grid>")]
+        [TestCase("<Grid><Grid xmlns:x=\"urn:x\" x:Name=\"B\"/></Grid>", "<Grid>|    <Grid xmlns:x=\"urn:x\" x:Name=\"B\" />|</Grid>")]
+        [TestCase("<ContentPage Title=\"C\" x:Class=\"A\" x:DataType=\"B\"/>", "<ContentPage|    x:Class=\"A\"|    Title=\"C\"|    x:DataType=\"B\" />")]
+        public void TestImplicitXNamespace(string source, string expected)
+        {
+            var stylerService = new StylerService(new StylerOptions(), new XamlLanguageOptions());
+            var actual = stylerService.StyleDocument(source);
+            Assert.That(actual, Is.EqualTo(expected.Replace("|", Environment.NewLine)));
+            Assert.That(stylerService.StyleDocument(actual), Is.EqualTo(actual));
+        }
+
+        [Test]
+        public void TestOtherUndeclaredNamespaceIsStillAnError()
+        {
+            var stylerService = new StylerService(new StylerOptions(), new XamlLanguageOptions());
+            Assert.Throws<System.Xml.XmlException>(() => stylerService.StyleDocument("<Label local:Name=\"A\" />"));
+        }
+
         private static void DoTest(
             StylerOptions stylerOptions,
             [System.Runtime.CompilerServices.CallerMemberName] string callerMemberName = "")

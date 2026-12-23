@@ -27,6 +27,12 @@ namespace Xavalon.XamlStyler
             "http://schemas.microsoft.com/expression/blend/2008",
             "http://xamarin.com/schemas/2014/forms/design",
         };
+
+        // .NET MAUI can declare the "x" prefix implicitly, so documents may use it without an xmlns:x attribute.
+        // Such a prefix is bound to this placeholder while processing. It is never written to the output.
+        private const string ImplicitPrefix = "x";
+        private const string ImplicitNamespace = "xamlstyler:implicit";
+
         private readonly DocumentManipulationService documentManipulationService;
         private readonly IStylerOptions options;
         private readonly XamlLanguageOptions xamlLanguageOptions;
@@ -56,10 +62,10 @@ namespace Xavalon.XamlStyler
                 var escapedDocument = this.xmlEscapingService.EscapeDocument(xamlSource);
 
                 // Parse XDocument.
-                var xDocument = XDocument.Parse(escapedDocument, LoadOptions.PreserveWhitespace);
+                var xDocument = this.ParseDocument(escapedDocument);
 
                 // Manipulate the document tree.
-                var manipulatedDocument = this.documentManipulationService.ManipulateDocument(xDocument);
+                var manipulatedDocument = this.RemoveImplicitNamespace(this.documentManipulationService.ManipulateDocument(xDocument));
 
                 // Find ignored namespaces in document.
                 var ignoredNamespacesPrefixes = this.FindIgnoredNamespaces(manipulatedDocument);
@@ -76,6 +82,53 @@ namespace Xavalon.XamlStyler
             }
 
             return xamlOutput;
+        }
+
+        private XDocument ParseDocument(string xamlSource)
+        {
+            using (var sourceReader = new StringReader(xamlSource))
+            {
+                // Same settings as XDocument.Parse.
+                var settings = new XmlReaderSettings
+                {
+                    DtdProcessing = DtdProcessing.Parse,
+                    MaxCharactersFromEntities = 10000000,
+                };
+
+                using (XmlReader xmlReader = this.CreateXmlReader(sourceReader, settings))
+                {
+                    var xDocument = XDocument.Load(xmlReader, LoadOptions.PreserveWhitespace);
+
+                    var usesImplicitNamespace = xDocument.Descendants().Any(
+                        element => (element.Name.NamespaceName == ImplicitNamespace)
+                            || element.Attributes().Any(attribute => attribute.Name.NamespaceName == ImplicitNamespace));
+
+                    if (usesImplicitNamespace)
+                    {
+                        // Without a declaration, the prefix would be renamed when the document is converted to a string.
+                        xDocument.Root.Add(new XAttribute(XNamespace.Xmlns + ImplicitPrefix, ImplicitNamespace));
+                    }
+
+                    return xDocument;
+                }
+            }
+        }
+
+        private string RemoveImplicitNamespace(string xamlSource)
+        {
+            var declaration = $" xmlns:{ImplicitPrefix}=\"{ImplicitNamespace}\"";
+            var index = xamlSource.IndexOf(declaration, StringComparison.Ordinal);
+            return (index < 0) ? xamlSource : xamlSource.Remove(index, declaration.Length);
+        }
+
+        private XmlReader CreateXmlReader(TextReader sourceReader, XmlReaderSettings settings = null)
+        {
+            // A declaration in the document takes precedence over this one.
+            var namespaceManager = new XmlNamespaceManager(new NameTable());
+            namespaceManager.AddNamespace(ImplicitPrefix, ImplicitNamespace);
+
+            var parserContext = new XmlParserContext(null, namespaceManager, null, XmlSpace.None);
+            return XmlReader.Create(sourceReader, settings, parserContext);
         }
 
         private void ApplyOptions(IList<string> ignoredNamespacesPrefixes, bool ignoreDesignTimeReferencePrefix)
@@ -119,7 +172,7 @@ namespace Xavalon.XamlStyler
         {
             using (var sourceReader = new StringReader(xamlSource))
             {
-                using (XmlReader xmlReader = XmlReader.Create(sourceReader))
+                using (XmlReader xmlReader = this.CreateXmlReader(sourceReader))
                 {
                     // Try read first element
                     while (!xmlReader.Read() || xmlReader.NodeType != XmlNodeType.Element) { }
@@ -159,7 +212,7 @@ namespace Xavalon.XamlStyler
 
             using (var sourceReader = new StringReader(xamlSource))
             {
-                using (XmlReader xmlReader = XmlReader.Create(sourceReader))
+                using (XmlReader xmlReader = this.CreateXmlReader(sourceReader))
                 {
                     var elementProcessContext = new ElementProcessContext();
 
